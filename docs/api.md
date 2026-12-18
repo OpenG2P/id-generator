@@ -203,6 +203,36 @@ Returns the active service configuration including all configured ID types and t
 
 ---
 
+### 4.6 Issue many IDs — `POST /v1/idgenerator/{id_type}/ids?count=N`
+
+Issues `count` AVAILABLE IDs from the specified ID type pool and marks them TAKEN. The request is all-or-nothing: if fewer than `count` IDs are free, nothing is taken. This route does not start replenishment. There is no request body.
+
+`count` is a query parameter. When it is omitted the route issues 1 ID. It must be an integer from 1 to `max_issue_batch_size` (default 1000).
+
+**Response (HTTP `200 OK`)**:
+```json
+{
+  "id": "openg2p.idgenerator",
+  "version": "1.0",
+  "responsetime": "2026-03-27T10:00:00.000Z",
+  "response": {
+    "ids": ["5738201964", "2847193650"]
+  },
+  "errors": []
+}
+```
+
+**Error responses**:
+
+| Condition | HTTP Status | Error Code |
+|-----------|-------------|------------|
+| `count` not an integer | `422 Unprocessable Entity` | FastAPI validation error |
+| `count` outside 1..`max_issue_batch_size` | `400 Bad Request` | `IDG-008` |
+| Unknown ID type | `404 Not Found` | `IDG-003` |
+| Fewer than `count` IDs available | `503 Service Unavailable` | `IDG-007` |
+
+---
+
 ## 5. HTTP Status Code Summary
 
 | HTTP Status | Meaning | When Used |

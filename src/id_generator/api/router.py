@@ -3,6 +3,7 @@ FastAPI router with all API endpoints.
 
 Endpoints:
   POST /{id_type}/id         - Issue one ID
+  POST /{id_type}/ids        - Issue many IDs
   GET  /{id_type}/id/validate/{id} - Validate an ID
   GET  /health                 - Health check
   GET  /version                - Service version
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse
 
 from ..config import get_settings
 from ..generator.filters import check_all_filters
-from ..pool.issuer import PoolEmptyError, issue_one
+from ..pool.issuer import InsufficientPoolError, PoolEmptyError, issue_many, issue_one
 from ..pool.manager import try_immediate_replenish
 from .schema import make_error_response, make_response
 
@@ -93,6 +94,55 @@ async def issue_id(id_type: IdType):
                     f"Replenishment in progress.",
                 ),
             )
+
+
+# -------------------------------------------------------------------------
+# POST /{id_type}/ids - Issue many IDs
+# -------------------------------------------------------------------------
+@router.post("/{id_type}/ids")
+async def issue_ids(id_type: IdType, count: int = 1):
+    """Issue several IDs from the specified ID type pool.
+
+    ``count`` is a query parameter and defaults to 1.
+    All-or-nothing: if the pool cannot fill ``count``, nothing is taken.
+    Does not start replenishment.
+    """
+    type_config = _get_id_type_config(id_type)
+    if type_config is None:
+        return JSONResponse(
+            status_code=404,
+            content=make_error_response(
+                "IDG-003",
+                f"Unknown ID type '{id_type}'",
+            ),
+        )
+
+    max_batch = get_settings().id_generator.max_issue_batch_size
+    if isinstance(count, bool) or count < 1 or count > max_batch:
+        return JSONResponse(
+            status_code=400,
+            content=make_error_response(
+                "IDG-008",
+                f"count must be an integer from 1 to {max_batch}",
+            ),
+        )
+
+    try:
+        ids = await issue_many(id_type, count)
+    except InsufficientPoolError:
+        return JSONResponse(
+            status_code=503,
+            content=make_error_response(
+                "IDG-007",
+                f"Not enough IDs available for ID type '{id_type}' "
+                f"to issue {count}.",
+            ),
+        )
+
+    return JSONResponse(
+        status_code=200,
+        content=make_response({"ids": ids}),
+    )
 
 
 # -------------------------------------------------------------------------

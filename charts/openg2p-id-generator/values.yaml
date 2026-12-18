@@ -114,8 +114,8 @@ idGenerator:
     restrictedNumbers: []
 
     # -- Pool management
-    poolMinThreshold: 1000
-    poolGenerationBatchSize: 5000
+    poolMinThreshold: 10000
+    poolGenerationBatchSize: 20000
     poolCheckIntervalSeconds: 30
     exhaustionMaxAttempts: 1000
     subBatchSize: 10000

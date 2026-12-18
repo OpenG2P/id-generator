@@ -49,8 +49,9 @@ async def count_available(id_type: str) -> int:
 async def _insert_batch(id_type: str, ids: list[str]) -> int:
     """Insert a batch of IDs into the pool, skipping duplicates.
 
-    Inserts in small sub-batches (100 rows per transaction) to avoid
-    holding long-running locks that can cause deadlocks with concurrent
+    Inserts in chunks of about 1000 ids. Each chunk is one multi-row
+    INSERT in its own short transaction, so the insert does not hold
+    long-running locks that can cause deadlocks with concurrent
     issue requests.
 
     Args:
@@ -65,21 +66,24 @@ async def _insert_batch(id_type: str, ids: list[str]) -> int:
 
     tbl = table_name(id_type)
     inserted = 0
-    chunk_size = 100
+    chunk_size = 1000
 
     for i in range(0, len(ids), chunk_size):
         chunk = ids[i : i + chunk_size]
+        placeholders = ", ".join(f"(:id_{index})" for index in range(len(chunk)))
+        params = {
+            f"id_{index}": id_val for index, id_val in enumerate(chunk)
+        }
         async with get_session() as session:
             async with session.begin():
-                for id_val in chunk:
-                    result = await session.execute(
-                        text(
-                            f"INSERT INTO {tbl} (id_value) VALUES (:id_val) "
-                            f"ON CONFLICT DO NOTHING"
-                        ),
-                        {"id_val": id_val},
-                    )
-                    inserted += result.rowcount
+                result = await session.execute(
+                    text(
+                        f"INSERT INTO {tbl} (id_value) VALUES {placeholders} "
+                        f"ON CONFLICT DO NOTHING"
+                    ),
+                    params,
+                )
+                inserted += result.rowcount
 
     return inserted
 
