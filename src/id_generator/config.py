@@ -33,11 +33,12 @@ class IdGeneratorConfig(BaseModel):
     restricted_numbers: list[str] = []
 
     # Pool management
-    pool_min_threshold: int = 1000
-    pool_generation_batch_size: int = 5000
+    pool_min_threshold: int = 10000
+    pool_generation_batch_size: int = 20000
     pool_check_interval_seconds: int = 30
     exhaustion_max_attempts: int = 1000
     sub_batch_size: int = 10000
+    max_issue_batch_size: int = 1000
 
     # ID types
     id_types: dict[str, IdTypeConfig] = {}

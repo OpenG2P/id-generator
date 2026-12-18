@@ -10,8 +10,8 @@ id_generator:
   restricted_numbers: []
 
   # Pool management
-  pool_min_threshold: 1000
-  pool_generation_batch_size: 5000
+  pool_min_threshold: 10000
+  pool_generation_batch_size: 20000
   pool_check_interval_seconds: 30
   exhaustion_max_attempts: 1000
   sub_batch_size: 10000
