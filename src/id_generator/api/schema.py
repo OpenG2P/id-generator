@@ -1,5 +1,5 @@
 """
-Response envelope models and helper functions.
+Response envelope helpers.
 
 All API responses are wrapped in a standard envelope with id, version,
 responsetime, response, and errors fields.
