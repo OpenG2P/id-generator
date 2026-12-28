@@ -95,8 +95,8 @@ def filter_repeating_digit(id_str: str, limit: int) -> bool:
     """
     Filter 4: No same digit repeating within N positions.
 
-    With limit=2: "11" (distance 1) and "1x1" (distance 2) are rejected.
-    "1xx1" (distance 3) is allowed.
+    With limit=2: "11" (distance 1) is rejected, "1x1" (distance 2) is allowed.
+    With limit=3: both are rejected, "1xx1" (distance 3) is allowed.
     """
     for i in range(len(id_str)):
         for j in range(1, limit):

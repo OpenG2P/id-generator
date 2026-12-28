@@ -8,23 +8,51 @@ coordination across pods, and exhaustion detection.
 import asyncio
 import logging
 import zlib
+from dataclasses import dataclass
 
 from sqlalchemy import text
 
 from ..config import Settings
 from ..db import get_engine, get_session
-from ..generator.engine import generate_batch
+from ..generator.engine import all_valid_ids, generate_batch
 from ..models import table_name
 
 logger = logging.getLogger(__name__)
 
-# Per-ID-type exhaustion tracking
-_exhausted: dict[str, bool] = {}
+# Random candidates tried per generation step (about one second of work).
+# The IDs found are saved after every step.
+CANDIDATES_PER_STEP = 200_000
+
+# Candidates that may fail the filters in a row before we conclude that the
+# configured filters allow no ID at all. About 1 in 145,000 candidates passes
+# the default filters at 32 digits, the longest length allowed.
+MAX_REJECTED_IN_A_ROW = 10_000_000
+
+# Up to this length, every possible ID is checked before the space is declared
+# exhausted, so that no ID is left unissued. Takes a few seconds, once.
+FULL_CHECK_MAX_LENGTH = 7
+
+# IDs generated during an issue request when the pool is empty
+IMMEDIATE_BATCH_SIZE = 100
+
+
+@dataclass
+class _SpaceStatus:
+    """What generation has shown so far about an ID type's space."""
+
+    used_in_a_row: int = 0  # valid candidates since the last new ID
+    rejected_in_a_row: int = 0  # candidates since the last valid one
+    checking_all: bool = False  # a full check of a short length is running
+    exhausted: bool = False
+
+
+_space: dict[str, _SpaceStatus] = {}
 
 
 def is_exhausted(id_type: str) -> bool:
     """Check if an ID type's space is exhausted."""
-    return _exhausted.get(id_type, False)
+    status = _space.get(id_type)
+    return status is not None and status.exhausted
 
 
 def _advisory_lock_key(id_type: str) -> int:
@@ -88,103 +116,136 @@ async def _insert_batch(id_type: str, ids: list[str]) -> int:
     return inserted
 
 
+async def _generate_step(
+    id_type: str, count: int, settings: Settings
+) -> tuple[int, int]:
+    """Generate up to count IDs, insert them, and update exhaustion status.
+
+    The space is exhausted when exhaustion_max_attempts valid candidates in a
+    row turn out to be in the database already. Candidates that fail the
+    filters say nothing about exhaustion, so they are not counted. For short
+    IDs, any valid ID still missing is then added, so that none is left over.
+
+    Generation runs in a worker thread so that the service keeps answering
+    requests and health checks.
+
+    Returns:
+        Tuple of (IDs generated, IDs that were new and inserted).
+    """
+    cfg = settings.id_generator
+    limit = cfg.exhaustion_max_attempts
+    id_length = cfg.id_types[id_type].id_length
+    filter_config = cfg.get_filter_config()
+
+    ids, valid = await asyncio.to_thread(
+        generate_batch,
+        count=count,
+        id_length=id_length,
+        config=filter_config,
+        max_candidates=CANDIDATES_PER_STEP,
+        max_repeats=limit,
+    )
+    inserted = await _insert_batch(id_type, ids)
+
+    status = _space.setdefault(id_type, _SpaceStatus())
+
+    if valid == 0:
+        status.rejected_in_a_row += CANDIDATES_PER_STEP
+        if status.rejected_in_a_row >= MAX_REJECTED_IN_A_ROW:
+            status.exhausted = True
+            logger.error(
+                "ID type '%s': none of the last %d candidates passed the "
+                "filters. Check id_length and the filter settings.",
+                id_type,
+                status.rejected_in_a_row,
+            )
+        return 0, 0
+
+    status.rejected_in_a_row = 0
+
+    if inserted > 0:
+        status.used_in_a_row = 0
+        return len(ids), inserted
+
+    status.used_in_a_row += valid
+    if limit <= 0 or status.used_in_a_row < limit or status.checking_all:
+        return len(ids), 0
+
+    if id_length <= FULL_CHECK_MAX_LENGTH:
+        status.checking_all = True
+        try:
+            every_id = await asyncio.to_thread(
+                all_valid_ids, id_length, filter_config
+            )
+            inserted = await _insert_batch(id_type, every_id)
+        finally:
+            status.checking_all = False
+
+    status.exhausted = True
+    logger.warning(
+        "ID type '%s': ID space exhausted. The last %d valid IDs generated "
+        "all existed already.",
+        id_type,
+        status.used_in_a_row,
+    )
+    return len(ids), inserted
+
+
 async def fill_pool(id_type: str, settings: Settings) -> None:
     """Fill the pool for an ID type up to the configured batch size.
 
-    Generates IDs in sub-batches and inserts them. Stops early if
-    the ID space is exhausted.
+    Generates and inserts IDs in steps. Stops early if the ID space is
+    exhausted.
 
     Args:
         id_type: Target ID type.
         settings: Application settings.
     """
     cfg = settings.id_generator
-    type_config = cfg.id_types[id_type]
-    id_length = type_config.id_length
-    filter_config = cfg.get_filter_config()
-
     target = cfg.pool_generation_batch_size
-    sub_batch_size = cfg.sub_batch_size
     generated = 0
 
-    while generated < target:
-        batch_target = min(sub_batch_size, target - generated)
+    while generated < target and not is_exhausted(id_type):
+        count = min(cfg.sub_batch_size, target - generated)
+        found, inserted = await _generate_step(id_type, count, settings)
 
-        ids, exhausted = generate_batch(
-            count=batch_target,
-            id_length=id_length,
-            config=filter_config,
-            max_attempts=cfg.exhaustion_max_attempts,
+        # Track by number of IDs generated (not just inserted) to avoid
+        # looping for very long when most IDs are duplicates
+        generated += found
+        logger.info(
+            "ID type '%s': generated %d, inserted %d "
+            "(batch progress: %d/%d)",
+            id_type,
+            found,
+            inserted,
+            generated,
+            target,
         )
-
-        if ids:
-            inserted = await _insert_batch(id_type, ids)
-            # Track by number of IDs we attempted (not just inserted)
-            # to avoid infinite looping when most IDs are duplicates
-            generated += len(ids)
-            logger.info(
-                "ID type '%s': generated %d, inserted %d "
-                "(batch progress: %d/%d)",
-                id_type,
-                len(ids),
-                inserted,
-                generated,
-                target,
-            )
-
-        if exhausted:
-            _exhausted[id_type] = True
-            logger.warning(
-                "ID type '%s': ID space exhausted after generating %d IDs",
-                id_type,
-                generated,
-            )
-            break
 
 
 async def try_immediate_replenish(id_type: str, settings: Settings) -> bool:
     """Attempt immediate replenishment when pool is empty during an
     issue request.
 
+    Starts with a small batch. If all of it exists already, tries once more
+    with enough IDs to tell whether the space is exhausted.
+
     Args:
         id_type: Target ID type.
         settings: Application settings.
 
     Returns:
-        True if at least one new ID was generated, False if space
-        is exhausted.
+        True if at least one new ID was added. False if not: call
+        is_exhausted() to tell a permanent failure from a temporary one.
     """
-    if is_exhausted(id_type):
-        return False
+    limit = settings.id_generator.exhaustion_max_attempts
 
-    cfg = settings.id_generator
-    type_config = cfg.id_types[id_type]
-    filter_config = cfg.get_filter_config()
-
-    ids, exhausted = generate_batch(
-        count=100,  # Small batch for immediate response
-        id_length=type_config.id_length,
-        config=filter_config,
-        max_attempts=cfg.exhaustion_max_attempts,
-    )
-
-    if ids:
-        inserted = await _insert_batch(id_type, ids)
+    for count in (IMMEDIATE_BATCH_SIZE, max(IMMEDIATE_BATCH_SIZE, limit)):
+        if is_exhausted(id_type):
+            break
+        _, inserted = await _generate_step(id_type, count, settings)
         if inserted > 0:
             return True
-        # All generated IDs already exist in DB — space is effectively
-        # exhausted even though in-memory generation succeeded.
-        logger.warning(
-            "ID type '%s': generated %d IDs but 0 were new "
-            "(all already exist in DB). Space is exhausted.",
-            id_type,
-            len(ids),
-        )
-        _exhausted[id_type] = True
-        return False
-
-    if exhausted:
-        _exhausted[id_type] = True
 
     return False
 

@@ -42,7 +42,7 @@ idGenerator:
     name: ""
   image:
     repository: openg2p/openg2p-id-generator
-    tag: "1.1.2"
+    tag: "develop"
     pullPolicy: Always
   podSecurityContext:
     enabled: false
@@ -117,6 +117,7 @@ idGenerator:
     poolMinThreshold: 10000
     poolGenerationBatchSize: 20000
     poolCheckIntervalSeconds: 30
+    # Valid IDs in a row that already exist before the space is declared exhausted
     exhaustionMaxAttempts: 1000
     subBatchSize: 10000
 

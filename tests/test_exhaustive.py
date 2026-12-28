@@ -280,7 +280,7 @@ class TestEXH008:
         # where N = id_length - 2 (one for checksum, one for first digit)
         raw_space = 8 * (10 ** (id_type_1_length - 2))
 
-        # Filters reduce this significantly (typically 30-60% pass rate).
+        # Filters reduce this significantly (47% pass at 5 digits, 37% at 6).
         # Use conservative bounds:
         #   Lower: ~5% of raw space (very aggressive filters)
         #   Upper: raw space itself (no IDs filtered, theoretical max)

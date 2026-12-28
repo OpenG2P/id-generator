@@ -45,6 +45,55 @@
         }
       }
     },
+    "/v1/idgenerator/{id_type}/ids": {
+      "post": {
+        "summary": "Issue Ids",
+        "description": "Issue several IDs from the specified ID type pool.\n\n``count`` is a query parameter and defaults to 1.\nAll-or-nothing: if the pool cannot fill ``count``, nothing is taken.\nDoes not start replenishment.",
+        "operationId": "issue_ids_v1_idgenerator__id_type__ids_post",
+        "parameters": [
+          {
+            "name": "id_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{1,63}$",
+              "title": "Id Type"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Count"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/idgenerator/{id_type}/id/validate/{id_value}": {
       "get": {
         "summary": "Validate Id",

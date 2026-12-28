@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from ..config import get_settings
 from ..generator.filters import check_all_filters
 from ..pool.issuer import InsufficientPoolError, PoolEmptyError, issue_many, issue_one
-from ..pool.manager import try_immediate_replenish
+from ..pool.manager import is_exhausted, try_immediate_replenish
 from .schema import make_error_response, make_response
 
 router = APIRouter(prefix="/v1/idgenerator")
@@ -66,7 +66,17 @@ async def issue_id(id_type: IdType):
         settings = get_settings()
         replenished = await try_immediate_replenish(id_type, settings)
 
-        if not replenished:
+        if replenished:
+            try:
+                id_value = await issue_one(id_type)
+                return JSONResponse(
+                    status_code=200,
+                    content=make_response({"id": id_value}),
+                )
+            except PoolEmptyError:
+                # Other requests took the new IDs first
+                pass
+        elif is_exhausted(id_type):
             # Generation space is exhausted AND pool is empty
             # = all IDs have been taken
             return JSONResponse(
@@ -77,23 +87,15 @@ async def issue_id(id_type: IdType):
                 ),
             )
 
-        # Retry after replenishment
-        try:
-            id_value = await issue_one(id_type)
-            return JSONResponse(
-                status_code=200,
-                content=make_response({"id": id_value}),
-            )
-        except PoolEmptyError:
-            # Still empty after replenishment — temporary issue
-            return JSONResponse(
-                status_code=503,
-                content=make_error_response(
-                    "IDG-001",
-                    f"No IDs available for ID type '{id_type}'. "
-                    f"Replenishment in progress.",
-                ),
-            )
+        # Empty for now, but the space is not exhausted — temporary issue
+        return JSONResponse(
+            status_code=503,
+            content=make_error_response(
+                "IDG-001",
+                f"No IDs available for ID type '{id_type}'. "
+                f"Replenishment in progress.",
+            ),
+        )
 
 
 # -------------------------------------------------------------------------

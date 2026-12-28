@@ -1,114 +1,120 @@
-# Script to give an estimate of the total number space for N digits
-# Number of unqiue ID estimator
-# N = number of digits in the ID
-import random
+#!/usr/bin/env python3
+"""Estimate how many valid IDs exist for a given ID length.
 
-N = 16
-def estimate_uins(sample_size=1000000):
-    # Define digits and even digits
-    digits = list(range(N))
-    even_digits = {0, 2, 4, 6, 8}
-    odd_digits = set(digits) - even_digits
+Runs the service's own generator and filters with the service's own
+configuration, so the result always follows the rules the service applies.
 
-    # First digit cannot be '0' or '1'
-    first_digits = list(range(2, 10))
+Up to 7 digits every possible ID is checked and the count is exact. For longer
+IDs a random sample is checked, and the 95% margin of error is shown.
 
-    # Counters for total samples and valid UINs
-    total_samples = 0
-    valid_uins = 0
+Usage:
+    python scripts/space-estimator.py                      # 6 to 16 digits
+    python scripts/space-estimator.py 10 12                # chosen lengths
+    python scripts/space-estimator.py 16 --samples 20000000
 
-    for _ in range(sample_size):
-        total_samples += 1
-        seq = []
+Filter settings are read from config/default.yaml. Set CONFIG_PATH to use
+another file.
+"""
 
-        # Generate the first digit
-        first_digit = random.choice(first_digits)
-        seq.append(first_digit)
+import argparse
+import math
+import os
+import sys
+from multiprocessing import Pool
 
-        # Initialize variables for constraints
-        consecutive_even_count = 1 if first_digit in even_digits else 0
-        inc_seq_count = 1
-        dec_seq_count = 1
-        prev_digit = first_digit
-        prev_prev_digit = None
-        is_valid = True  # Flag to check if the sequence remains valid
+# Ensure the source is importable
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-        # Generate digits for positions 2 to N-1 (indexes 1 to 8)
-        for position in range(1, N-1):
-            # Possible digits excluding the previous digit to avoid adjacent repeats
-            possible_digits = [d for d in digits if d != prev_digit]
+from id_generator.config import get_settings  # noqa: E402
+from id_generator.generator.engine import (  # noqa: E402
+    generate_candidate,
+    passes_all_filters,
+)
+from id_generator.generator.verhoeff import verhoeff_checksum  # noqa: E402
 
-            if not possible_digits:
-                is_valid = False
-                break  # No digits available, sequence invalid
+EXACT_MAX_LENGTH = 7
+CHUNKS = 64
 
-            next_digit = random.choice(possible_digits)
 
-            # Constraint: No three even adjacent digits
-            if next_digit in even_digits:
-                consecutive_even_count += 1
-                if consecutive_even_count >= 3:
-                    is_valid = False
-                    break
-            else:
-                consecutive_even_count = 0
+def count_exact(task):
+    """Count the valid IDs whose digits before the checksum are in a range."""
+    id_length, start, stop = task
+    config = get_settings().id_generator.get_filter_config()
+    valid = 0
+    for number in range(start, stop):
+        base = str(number).zfill(id_length - 1)
+        candidate = base + verhoeff_checksum(base)
+        valid += passes_all_filters(candidate, id_length, config)
+    return valid
 
-            # Constraint: No sequential numbers for 3 or more digits
-            if prev_prev_digit is not None:
-                if prev_prev_digit + 1 == prev_digit and prev_digit + 1 == next_digit:
-                    is_valid = False  # Increasing sequence detected
-                    break
-                if prev_prev_digit - 1 == prev_digit and prev_digit - 1 == next_digit:
-                    is_valid = False  # Decreasing sequence detected
-                    break
 
-            # Constraint: No repeated blocks of numbers for 2 or more digits
-            # Check for immediate repetition of any block size from 2 up to half of the sequence so far
-            repeated_block = False
-            max_block_size = (position + 1) // 2
-            for block_size in range(2, max_block_size + 1):
-                if seq[-block_size:] == seq[-2*block_size:-block_size]:
-                    repeated_block = True
-                    break
-            if repeated_block:
-                is_valid = False
-                break
+def count_sample(task):
+    """Count the valid IDs among randomly generated candidates."""
+    id_length, samples = task
+    config = get_settings().id_generator.get_filter_config()
+    return sum(
+        passes_all_filters(generate_candidate(id_length), id_length, config)
+        for _ in range(samples)
+    )
 
-            # Update sequence and variables for next iteration
-            seq.append(next_digit)
-            prev_prev_digit = prev_digit
-            prev_digit = next_digit
 
-        if not is_valid:
-            continue  # Sequence invalid, skip to next sample
+def estimate(pool, id_length, samples):
+    """Return (number of valid IDs, 95% margin as a fraction of it).
 
-        # After generating the N-1 digit sequence, check the constraints involving the entire sequence
+    The margin is 0 for an exact count and None if no sample was valid.
+    """
+    # The checksum is derived from the other digits, so it adds no choices
+    candidates = 10 ** (id_length - 1)
 
-        # Constraint: First 5 digits should be different from last 5 digits
-        first_five = seq[:5]
-        last_five = seq[4:]
-        if first_five == last_five:
-            continue  # Invalid sequence
+    if id_length <= EXACT_MAX_LENGTH:
+        bounds = [candidates * i // CHUNKS for i in range(CHUNKS + 1)]
+        tasks = [(id_length, a, b) for a, b in zip(bounds, bounds[1:])]
+        return sum(pool.map(count_exact, tasks)), 0.0
 
-        # Constraint: First 5 digits should be different from the reverse of the last 5 digits
-        if first_five == last_five[::-1]:
-            continue  # Invalid sequence
+    per_chunk = math.ceil(samples / CHUNKS)
+    samples = per_chunk * CHUNKS
+    valid = sum(pool.map(count_sample, [(id_length, per_chunk)] * CHUNKS))
+    if valid == 0:
+        return 0, None
 
-        # Constraint: Should not be formed by repeating the first two digits five times
-        if seq[:2] * 5 == seq:
-            continue  # Invalid sequence
+    rate = valid / samples
+    margin = 1.96 * math.sqrt((1 - rate) / valid)
+    return round(rate * candidates), margin
 
-        # If all constraints are satisfied, increment the valid UINs counter
-        valid_uins += 1
 
-    # Estimate the total number of valid UINs
-    total_possible_sequences = 8 * (9 ** (N-2))  # First digit has 8 options, next 8 digits have 9 options each
-    estimated_total_valid_uins = (valid_uins / total_samples) * total_possible_sequences
+def main():
+    parser = argparse.ArgumentParser(
+        description="Estimate how many valid IDs exist for a given ID length."
+    )
+    parser.add_argument(
+        "lengths",
+        nargs="*",
+        type=int,
+        default=list(range(6, 17)),
+        help="ID lengths, including the checksum digit (default: 6 to 16)",
+    )
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=2_000_000,
+        help="random candidates to check per length (default: 2000000)",
+    )
+    args = parser.parse_args()
+    if any(not 2 <= n <= 32 for n in args.lengths):
+        parser.error("lengths must be from 2 to 32")
+    if args.samples < 1:
+        parser.error("--samples must be at least 1")
 
-    print(f"Number of digits: {N}")
-    print(f"Total samples generated: {total_samples}")
-    print(f"Valid UINs found: {valid_uins}")
-    print(f"Estimated total valid UINs: {int(estimated_total_valid_uins)}")
+    print(f"{'Digits':>6}  {'Valid IDs':>36}  Accuracy")
+    with Pool() as pool:
+        for id_length in args.lengths:
+            count, margin = estimate(pool, id_length, args.samples)
+            if margin is None:
+                print(f"{id_length:>6}  {'-':>36}  none found, raise --samples")
+                continue
+            accuracy = "exact" if margin == 0 else f"+/- {margin:.1%}"
+            print(f"{id_length:>6}  {count:>36,}  {accuracy}", flush=True)
 
-# Call the function with a sample size (e.g., 1,000,000)
-estimate_uins(sample_size=1000000)
+
+if __name__ == "__main__":
+    main()

@@ -1,1 +1,1 @@
-OpenG2P ID Generator Helm Chart. See [docs/helm-chart.md](../../docs/helm-chart.md) for details.
+OpenG2P ID Generator Helm Chart. For installation and configuration, see https://docs.openg2p.org/platform/platform-services/id-generator/deployment

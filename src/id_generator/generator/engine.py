@@ -80,47 +80,71 @@ def passes_all_filters(candidate: str, id_length: int, config: dict) -> bool:
     return True
 
 
+def all_valid_ids(id_length: int, config: dict) -> list[str]:
+    """Return every valid ID of a given length.
+
+    Checks all 10^(id_length - 1) candidates, so it is only practical for
+    short IDs.
+    """
+    base_length = id_length - 1
+    result = []
+    for number in range(10**base_length):
+        base_str = str(number).zfill(base_length)
+        candidate = base_str + verhoeff_checksum(base_str)
+        if passes_all_filters(candidate, id_length, config):
+            result.append(candidate)
+    return result
+
+
 def generate_batch(
     count: int,
     id_length: int,
     config: dict,
-    max_attempts: int = 0,
-) -> tuple[list[str], bool]:
-    """Generate a batch of valid, unique IDs.
+    max_candidates: int = 0,
+    max_repeats: int = 0,
+) -> tuple[list[str], int]:
+    """Generate a batch of valid IDs that are unique within the batch.
+
+    Stops early, with fewer than count IDs, when a limit is reached. A short
+    batch does not by itself mean that the ID space is exhausted: at long
+    lengths most random candidates fail the filters.
 
     Args:
         count: Target number of IDs to generate.
         id_length: Total ID length (including checksum).
         config: Filter configuration dict.
-        max_attempts: Maximum consecutive failures before declaring
-            exhaustion. 0 means no limit (keep trying).
+        max_candidates: Maximum random candidates to try. 0 means no limit.
+        max_repeats: Maximum valid candidates in a row that are already in
+            this batch. 0 means no limit.
 
     Returns:
-        Tuple of (list of valid IDs, exhausted flag).
-        If exhausted is True, the list may be shorter than count.
+        Tuple of (list of valid IDs, number of candidates that passed the
+        filters, counting repeats).
     """
     results = []
     seen = set()
-    consecutive_failures = 0
+    tried = 0
+    valid = 0
+    repeats = 0
 
     while len(results) < count:
+        if max_candidates > 0 and tried >= max_candidates:
+            break
+        tried += 1
+
         candidate = generate_candidate(id_length)
+        if not passes_all_filters(candidate, id_length, config):
+            continue
+        valid += 1
 
         if candidate in seen:
-            consecutive_failures += 1
-            if max_attempts > 0 and consecutive_failures >= max_attempts:
-                return results, True
+            repeats += 1
+            if max_repeats > 0 and repeats >= max_repeats:
+                break
             continue
 
-        if not passes_all_filters(candidate, id_length, config):
-            consecutive_failures += 1
-            if max_attempts > 0 and consecutive_failures >= max_attempts:
-                return results, True
-            continue
-
-        # Valid and unique within this batch
+        repeats = 0
         seen.add(candidate)
         results.append(candidate)
-        consecutive_failures = 0
 
-    return results, False
+    return results, valid
