@@ -73,7 +73,6 @@ class TestEXH001:
     """Issue all IDs from id_type_1. Assert no duplicates."""
 
     @pytest.mark.slow
-    @pytest.mark.order(3.0)
     async def test_all_ids_unique_ns1(
         self, client, id_type_1, id_type_1_issued_ids, id_type_1_exhausted
     ):
@@ -103,7 +102,6 @@ class TestEXH002:
     """Issue all IDs from id_type_2. Assert no duplicates."""
 
     @pytest.mark.slow
-    @pytest.mark.order(3.0)
     async def test_all_ids_unique_ns2(
         self, client, id_type_2, id_type_2_issued_ids, id_type_2_exhausted
     ):
@@ -129,7 +127,6 @@ class TestEXH002:
 class TestEXH003:
     """Issued IDs are not in ascending or descending numeric order."""
 
-    @pytest.mark.order(3.1)
     async def test_ids_not_sequential_ns1(self, id_type_1_issued_ids):
         assert len(id_type_1_issued_ids) > 0, "EXH-001 must run first"
 
@@ -151,7 +148,6 @@ class TestEXH003:
 class TestEXH004:
     """Issued IDs from ID type 2 are not sequentially ordered."""
 
-    @pytest.mark.order(3.1)
     async def test_ids_not_sequential_ns2(self, id_type_2_issued_ids):
         assert len(id_type_2_issued_ids) > 0, "EXH-002 must run first"
 
@@ -170,7 +166,6 @@ class TestEXH005:
     """Deltas between consecutive issued IDs are highly varied (not
     constant), indicating randomized issuance order."""
 
-    @pytest.mark.order(3.1)
     async def test_ids_not_clustered(self, id_type_1_issued_ids):
         assert len(id_type_1_issued_ids) > 10, "EXH-001 must run first"
 
@@ -206,7 +201,6 @@ class TestEXH006:
     occurrences), which would indicate a generation bug.
     """
 
-    @pytest.mark.order(3.1)
     async def test_digit_distribution(self, id_type_1_issued_ids):
         assert len(id_type_1_issued_ids) > 100, "EXH-001 must run first"
 
@@ -243,7 +237,6 @@ class TestEXH006:
 class TestEXH007:
     """The issuance order differs between ID type 1 and ID type 2."""
 
-    @pytest.mark.order(3.1)
     async def test_id_type_independence(
         self, id_type_1_issued_ids, id_type_2_issued_ids
     ):
@@ -268,7 +261,6 @@ class TestEXH008:
     """Total number of valid IDs falls within the mathematically
     expected range based on the ID type's id_length."""
 
-    @pytest.mark.order(3.1)
     async def test_total_count_within_expected_range(
         self, id_type_1_issued_ids, id_type_1_length
     ):

@@ -64,6 +64,22 @@ class Settings(BaseSettings):
 
     model_config = {"env_nested_delimiter": "__"}
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        """Environment variables override the YAML file.
+
+        get_settings() passes the file's contents as init arguments, which
+        pydantic-settings would otherwise rank above the environment.
+        """
+        return env_settings, init_settings
+
 
 def _find_config_path() -> Path:
     """Resolve the YAML config file path."""

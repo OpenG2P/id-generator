@@ -24,9 +24,12 @@ spec:
     metadata:
       labels: {{- include "common.labels.standard" (dict "customLabels" .Values.podLabels "context" $) | nindent 8 }}
         app.kubernetes.io/component: id-generator
-      {{- if .Values.podAnnotations }}
-      annotations: {{- include "common.tplvalues.render" (dict "value" .Values.podAnnotations "context" $) | nindent 8 }}
-      {{- end }}
+      annotations:
+        # Restarts the pods when the config changes; it is only read at startup
+        checksum/config: {{ include (print $.Template.BasePath "/id-generator/configmap.yaml") $ | sha256sum }}
+        {{- if .Values.podAnnotations }}
+        {{- include "common.tplvalues.render" (dict "value" .Values.podAnnotations "context" $) | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "idGenerator.serviceAccountName" . }}
       {{- include "idGenerator.imagePullSecrets" . | nindent 6 }}
